@@ -1,0 +1,4 @@
+event_date,sport,event,market,selection,odds_american,model_probability,source
+2027-01-03,NFL,Example Team A vs Example Team B,moneyline,Example Team A,150,0.45,illustrative_only
+2027-01-03,NBA,Example Player vs Example Opponent,player_points,Over 24.5,-110,0.54,illustrative_only
+2027-01-03,NHL,Example Team C vs Example Team D,game_total,Over 5.5,105,0.51,illustrative_only
