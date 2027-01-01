@@ -1,71 +1,135 @@
-import sqlite3
-from pathlib import Path
-import pandas as pd
 import streamlit as st
+import math
+import pandas as pd
+from datetime import date
 
-from edgefinder import (
-    DB_PATH, initialize_db, import_odds_csv, load_opportunities,
-    load_bets, american_to_decimal, implied_probability, no_vig_two_way,
-)
+st.set_page_config(page_title="The Sports Lab", page_icon="🎯", layout="wide")
 
-st.set_page_config(page_title="EdgeFinder", page_icon="🎯", layout="wide")
-initialize_db()
-
-st.title("🎯 EdgeFinder")
-st.caption("Multi-sport betting research · Foundation build · No live picks")
-
-with st.sidebar:
-    st.header("Data")
-    st.write("Import a CSV of sportsbook prices and your model probabilities.")
-    uploaded = st.file_uploader("Odds / projection CSV", type=["csv"])
-    if uploaded is not None:
-        try:
-            temp_path = Path("data") / "uploaded_odds.csv"
-            temp_path.parent.mkdir(exist_ok=True)
-            temp_path.write_bytes(uploaded.getvalue())
-            count = import_odds_csv(temp_path)
-            st.success(f"Imported {count} market rows.")
-        except Exception as exc:
-            st.error(str(exc))
+st.title("🎯 The Sports Lab")
+st.caption("NFL + NBA prediction lab · Early model build · No live picks")
 
 st.info(
-    "This starter version does not scrape FanDuel or claim access to live odds. "
-    "It evaluates supplied odds and probabilities. Add a verified data feed later."
+    "This version creates transparent baseline projections from ratings you enter. "
+    "It does not fetch live statistics, injuries, schedules, or FanDuel odds. "
+    "Treat outputs as research estimates until validated against historical results."
 )
 
-opps = load_opportunities()
-bets = load_bets()
+def clamp(x, lo, hi):
+    return max(lo, min(hi, x))
 
-c1, c2, c3 = st.columns(3)
-c1.metric("Markets evaluated", len(opps))
-c2.metric("Potential positive-EV rows", int((opps["ev_per_unit"] > 0).sum()) if not opps.empty else 0)
-c3.metric("Tracked bets", len(bets))
+def logistic(x):
+    return 1 / (1 + math.exp(-x))
 
-st.subheader("Potential value opportunities")
-if opps.empty:
-    st.write("No imported market data yet. Use the sample CSV or upload your own.")
+def american_to_decimal(odds):
+    if odds == 0:
+        return None
+    return 1 + (odds / 100 if odds > 0 else 100 / abs(odds))
+
+def implied_prob(odds):
+    if odds == 0:
+        return None
+    return (100 / (odds + 100)) if odds > 0 else (abs(odds) / (abs(odds) + 100))
+
+def ev_per_unit(prob, odds):
+    dec = american_to_decimal(odds)
+    return prob * (dec - 1) - (1 - prob)
+
+sport = st.sidebar.selectbox("Sport", ["NFL", "NBA"])
+st.sidebar.markdown("---")
+st.sidebar.caption("Model inputs are user-supplied ratings, not verified live data.")
+
+if sport == "NFL":
+    st.subheader("NFL matchup projection")
+    st.write("Enter each team's estimated strength on a 0–100 scale. Use comparable ratings for both teams.")
+    c1, c2 = st.columns(2)
+    with c1:
+        home = st.text_input("Home team", "Home Team")
+        home_off = st.slider("Home offense rating", 0, 100, 70)
+        home_def = st.slider("Home defense rating", 0, 100, 70)
+    with c2:
+        away = st.text_input("Away team", "Away Team")
+        away_off = st.slider("Away offense rating", 0, 100, 68)
+        away_def = st.slider("Away defense rating", 0, 100, 68)
+    home_adv = st.slider("Home-field advantage (points)", 0.0, 4.0, 1.5, 0.5)
+    margin_scale = 13.0
+    # Transparent baseline: compare offense to opponent defense around neutral 50.
+    home_points = 21 + (home_off - 50) * 0.22 - (away_def - 50) * 0.12 + home_adv
+    away_points = 21 + (away_off - 50) * 0.22 - (home_def - 50) * 0.12
+    home_points = clamp(home_points, 3, 50)
+    away_points = clamp(away_points, 3, 50)
+    total = home_points + away_points
+    margin = home_points - away_points
+    win_p = logistic(margin / margin_scale)
 else:
-    display_cols = [c for c in [
-        "event_date", "sport", "event", "market", "selection", "odds_american",
-        "model_probability", "implied_probability", "edge", "ev_per_unit",
-        "classification"
-    ] if c in opps.columns]
-    st.dataframe(opps[display_cols], use_container_width=True, hide_index=True)
+    st.subheader("NBA matchup projection")
+    st.write("Enter each team's estimated strength on a 0–100 scale. Use comparable ratings for both teams.")
+    c1, c2 = st.columns(2)
+    with c1:
+        home = st.text_input("Home team", "Home Team")
+        home_off = st.slider("Home offense rating", 0, 100, 72)
+        home_def = st.slider("Home defense rating", 0, 100, 70)
+        home_pace = st.slider("Home pace rating", 0, 100, 50)
+    with c2:
+        away = st.text_input("Away team", "Away Team")
+        away_off = st.slider("Away offense rating", 0, 100, 70)
+        away_def = st.slider("Away defense rating", 0, 100, 72)
+        away_pace = st.slider("Away pace rating", 0, 100, 50)
+    home_adv = st.slider("Home-court advantage (points)", 0.0, 5.0, 2.0, 0.5)
+    pace_factor = ((home_pace + away_pace) / 2 - 50) * 0.18
+    home_points = 110 + (home_off - 50) * 0.42 - (away_def - 50) * 0.24 + home_adv + pace_factor
+    away_points = 110 + (away_off - 50) * 0.42 - (home_def - 50) * 0.24 + pace_factor
+    home_points = clamp(home_points, 70, 150)
+    away_points = clamp(away_points, 70, 150)
+    total = home_points + away_points
+    margin = home_points - away_points
+    win_p = logistic(margin / 11.5)
 
-st.subheader("Tracked results")
-if bets.empty:
-    st.write("No settled bets recorded yet.")
+st.markdown("---")
+st.subheader("Model projection")
+m1, m2, m3, m4 = st.columns(4)
+m1.metric(f"{home} projected", f"{home_points:.1f}")
+m2.metric(f"{away} projected", f"{away_points:.1f}")
+m3.metric("Projected total", f"{total:.1f}")
+m4.metric(f"{home} win probability", f"{win_p:.1%}")
+
+st.caption(f"Projected margin: {home} by {margin:.1f} points" if margin >= 0 else f"Projected margin: {away} by {abs(margin):.1f} points")
+
+st.markdown("---")
+st.subheader("Compare with sportsbook odds")
+st.write("Enter American odds as displayed by the sportsbook. For spreads and totals, enter your estimated probability of the selected side.")
+market = st.selectbox("Market", ["Home moneyline", "Away moneyline", "Spread / handicap", "Game total"])
+if market == "Home moneyline":
+    odds = st.number_input("Home moneyline (American odds)", value=-110, step=5)
+    p_model = win_p
+elif market == "Away moneyline":
+    odds = st.number_input("Away moneyline (American odds)", value=100, step=5)
+    p_model = 1 - win_p
 else:
-    st.dataframe(bets, use_container_width=True, hide_index=True)
+    odds = st.number_input("Selected side odds (American odds)", value=-110, step=5)
+    p_model = st.slider("Your model probability for this selected side (%)", 1, 99, 55) / 100
 
-st.subheader("Odds calculator")
-col1, col2 = st.columns(2)
-with col1:
-    odds = st.number_input("American odds", value=150, step=5)
-with col2:
-    prob = st.number_input("Your estimated win probability (%)", min_value=0.1, max_value=99.9, value=45.0, step=0.5)
-dec = american_to_decimal(odds)
-imp = implied_probability(odds)
-ev = prob / 100 * (dec - 1) - (1 - prob / 100)
-st.write(f"Decimal odds: **{dec:.3f}** · Raw implied probability: **{imp:.2%}**")
-st.write(f"Expected profit per $1 stake: **{ev:+.3f} units ({ev:+.1%})**")
+if odds != 0:
+    market_p = implied_prob(odds)
+    ev = ev_per_unit(p_model, odds)
+    a, b, c = st.columns(3)
+    a.metric("Model probability", f"{p_model:.1%}")
+    b.metric("Raw implied probability", f"{market_p:.1%}")
+    c.metric("Expected value per $1", f"{ev:+.3f} units", f"{ev*100:+.1f}%")
+    if ev >= 0.05:
+        st.success("Model flag: Strong candidate for further review")
+    elif ev > 0:
+        st.info("Model flag: Potential value — verify assumptions")
+    else:
+        st.warning("Model flag: No positive expected value at these inputs")
+else:
+    st.error("American odds cannot be zero.")
+
+st.markdown("---")
+st.subheader("How to improve the model")
+st.markdown("""
+1. Replace rough ratings with sourced team statistics.
+2. Add injuries, quarterback/player availability, rest, travel, and weather.
+3. Backtest predictions against past games before trusting the probabilities.
+4. Track closing-line value and settled results, not just theoretical expected value.
+""")
+st.warning("Important: The displayed probabilities use simple baseline formulas, not a trained or historically calibrated model. Do not use them as betting advice.")
