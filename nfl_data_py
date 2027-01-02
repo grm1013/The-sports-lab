@@ -1,0 +1,82 @@
+
+import pandas as pd
+import streamlit as st
+
+# Free NFL team statistics from nflverse
+NFL_DATA_URL = (
+    "https://github.com/nflverse/nflverse-data/"
+    "releases/download/stats_team/"
+    "stats_team_week_2026.csv"
+)
+
+@st.cache_data(ttl=3600)
+def load_nfl_team_stats():
+    """Download and cache NFL team statistics."""
+    try:
+        df = pd.read_csv(NFL_DATA_URL)
+
+        required = {"season", "week", "team"}
+        missing = required - set(df.columns)
+
+        if missing:
+            raise ValueError(
+                f"Missing expected columns: {missing}"
+            )
+
+        return df
+
+    except Exception as error:
+        raise RuntimeError(
+            f"Could not load NFL data: {error}"
+        )
+
+
+def get_nfl_team_summary(season=None):
+    """Summarize team performance for a season."""
+    df = load_nfl_team_stats()
+
+    if season is None:
+        season = int(df["season"].max())
+
+    df = df[df["season"] == season].copy()
+
+    if df.empty:
+        raise ValueError(
+            f"No NFL data found for {season}."
+        )
+
+    numeric_columns = [
+        "points",
+        "total_yards",
+        "passing_yards",
+        "rushing_yards",
+        "turnovers",
+    ]
+
+    available = [
+        col for col in numeric_columns
+        if col in df.columns
+    ]
+
+    summary = (
+        df.groupby("team")[available]
+        .mean()
+        .round(2)
+        .reset_index()
+    )
+
+    summary = summary.sort_values(
+        by="team"
+    ).reset_index(drop=True)
+
+    return summary
+
+
+def get_available_nfl_seasons():
+    """Return seasons available in the dataset."""
+    df = load_nfl_team_stats()
+
+    return sorted(
+        df["season"].dropna().astype(int).unique(),
+        reverse=True
+    )
