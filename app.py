@@ -1,4 +1,5 @@
 import streamlit as st
+from nfl_data import get_nfl_team_summary, get_available_nfl_seasons
 import math
 import pandas as pd
 from datetime import date
@@ -133,3 +134,28 @@ st.markdown("""
 4. Track closing-line value and settled results, not just theoretical expected value.
 """)
 st.warning("Important: The displayed probabilities use simple baseline formulas, not a trained or historically calibrated model. Do not use them as betting advice.")
+
+
+st.divider()
+st.header("🏈 Automatic NFL Team Statistics")
+
+try:
+    seasons = get_available_nfl_seasons()
+
+    selected_season = st.selectbox(
+        "NFL Season",
+        seasons
+    )
+
+    team_stats = get_nfl_team_summary(
+        selected_season
+    )
+
+    st.success("NFL statistics loaded successfully!")
+    st.dataframe(
+        team_stats,
+        use_container_width=True
+    )
+
+except Exception as error:
+    st.error(f"NFL data unavailable: {error}")
